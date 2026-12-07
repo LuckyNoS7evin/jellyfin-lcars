@@ -112,3 +112,39 @@ export function exposeRouter({ canGoBack, back, goHome }) {
   window.Emby = window.Emby || {};
   window.Emby.Page = { canGoBack, back, goHome };
 }
+
+/**
+ * The desktop app's own settings (audio output and downmix, mpv, hardware decoding, its window),
+ * which jellyfin-web shows as Client Settings (the app's nativeshell.js showSettingsModal). The
+ * app describes them itself: jmpInfo.sections (shown sections, ordered), jmpInfo.settingsDescriptions
+ * ({section: [{key, displayName, help, options: [{value, title}], inputType}]}) and
+ * jmpInfo.settings, whose properties save through the app's bridge when set, once
+ * window.initCompleted has resolved. Null outside the app.
+ */
+export async function desktopSettings() {
+  const j = window.jmpInfo;
+  if (!desktopApp() || !j) return null;
+  // Until the bridge is up the settings are plain copies, and setting one saves nothing.
+  await Promise.race([window.initCompleted, new Promise(r => setTimeout(r, 5000))]).catch(() => {});
+  if (!j.settingsDescriptions || !j.settings) return null;
+  const order = [...(j.sections || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(s => s.key);
+  // A section's settings now: the app sends new ones as others change (S/PDIF or HDMI adds the
+  // passthrough switches).
+  const settingsOf = key => (j.settingsDescriptions[key] || []).filter(d => d?.key && j.settings[key] && d.key in j.settings[key]);
+  const listen = (list, fn) => {
+    if (!Array.isArray(list)) return () => {};
+    const cb = section => fn(section);
+    list.push(cb);
+    return () => { const i = list.indexOf(cb); if (i >= 0) list.splice(i, 1); };
+  };
+  return {
+    sections: order.filter(k => settingsOf(k).length),
+    settingsOf,
+    get: (section, key) => j.settings[section]?.[key],
+    set(section, key, value) { j.settings[section][key] = value; },
+    /** Calls fn(section) when the app changes a section's values; returns the unsubscribe. */
+    onChange: fn => listen(j.settingsUpdate, fn),
+    /** Calls fn(section) when the app changes which settings a section has. */
+    onDescriptions: fn => listen(j.settingsDescriptionsUpdate, fn),
+  };
+}

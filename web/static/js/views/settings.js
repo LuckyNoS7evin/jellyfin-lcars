@@ -8,6 +8,8 @@ import { autoBitrate, lastMeasured } from '../player/bitrate.js';
 import { subtitleCss } from '../player/engine-web.js';
 import { SUBTITLE_DEFAULTS, UserSettings } from '../settings.js';
 import { libraryTabs } from './library.js';
+import { desktopSettings } from '../shell.js';
+import { mpvAvailable } from '../player/engine-mpv.js';
 
 const BITRATES = [['Auto', 0], ['120 Mbps', 120e6], ['60 Mbps', 60e6], ['40 Mbps', 40e6], ['20 Mbps', 20e6], ['10 Mbps', 10e6], ['8 Mbps', 8e6], ['4 Mbps', 4e6], ['2 Mbps', 2e6], ['1 Mbps', 1e6]];
 const MUSIC_BITRATES = [['As the files are', 0], ['320 kbps', 320e3], ['256 kbps', 256e3], ['192 kbps', 192e3], ['128 kbps', 128e3], ['96 kbps', 96e3], ['64 kbps', 64e3]];
@@ -34,6 +36,12 @@ const SECTIONS = [
   ['resume', 'Continue watching'], ['resumeaudio', 'Continue listening'], ['resumebook', 'Continue reading'],
   ['latestmedia', 'Recently added media'], ['nextup', 'Next up'], ['livetv', 'Live TV'], ['none', 'None'],
 ];
+// The desktop app's section names, and better words for settings whose own help says too little.
+const APP_SECTIONS = { main: 'Window and player', audio: 'Audio', video: 'Video', subtitles: 'Subtitles (mpv)', other: 'Manual mpv configuration' };
+const APP_HELP = {
+  'audio.normalize': 'Scales a surround downmix so it can never clip. With Channels on Stereo, 5.1 sound gets much quieter and dialogue (the centre channel) is buried; off keeps voices clear',
+  'audio.channels': 'What your speakers take. Surround on Stereo is downmixed by the app; more channels than this and the server downmixes before sending',
+};
 const DEFAULT_SECTIONS = ['smalllibrarytiles', 'resume', 'resumeaudio', 'resumebook', 'livetv', 'nextup', 'latestmedia', 'none', 'none', 'none'];
 
 export async function settings(ctx) {
@@ -219,6 +227,83 @@ export async function settings(ctx) {
   }
   drawAppearance();
 
+  // ---- the desktop app's own settings ---------------------------------------------------------
+  // Jellyfin Desktop's Client Settings (its nativeshell.js), as the app describes them: mpv's
+  // audio output and downmix, hardware decoding, its window. Saved by the app as they change.
+  const appBox = h('div');
+  const desk = other ? null : await desktopSettings();
+  if (desk) {
+    const refresh = new Map(); // 'section.key' -> show the app's current value
+    const firstLine = t => String(t || '').split(/\n/)[0].trim();
+    const optName = (sec, key, t) => {
+      t = String(t ?? '');
+      for (const p of [`${sec}.${key}.`, `${sec}.`]) if (t.startsWith(p)) return t.slice(p.length);
+      return t;
+    };
+    const appRow = (sec, d) => {
+      const id = `${sec}.${d.key}`;
+      const label = d.displayName || d.key;
+      const note = APP_HELP[id] || firstLine(d.help);
+      const save = v => { try { desk.set(sec, d.key, v); saved(); } catch (e) { failed(e); } };
+      if (Array.isArray(d.options) && d.options.length) {
+        const byStr = new Map(d.options.map(o => [String(o.value), o.value]));
+        const sel = select(d.options.map(o => [optName(sec, d.key, o.title), o.value]), desk.get(sec, d.key), v => save(byStr.has(v) ? byStr.get(v) : v));
+        refresh.set(id, () => { const v = String(desk.get(sec, d.key)); if (sel.value !== v) sel.value = v; });
+        return row(label, sel, note);
+      }
+      if (d.inputType === 'textarea') {
+        const ta = h('textarea.inp.mpvconf', { attrs: { spellcheck: 'false', rows: 5, placeholder: 'sub-border-size=5' }, onchange: e => save(e.target.value) });
+        ta.value = desk.get(sec, d.key) || '';
+        refresh.set(id, () => { if (document.activeElement !== ta) ta.value = desk.get(sec, d.key) || ''; });
+        return h('div.set-row.set-wide', h('div.set-l', h('span', label), note ? h('small', note) : null), h('div.set-c', ta));
+      }
+      if (typeof desk.get(sec, d.key) === 'boolean') {
+        let t = toggle(desk.get(sec, d.key), on => save(on));
+        const wrap = h('span', t);
+        refresh.set(id, () => {
+          if (t.classList.contains('on') === !!desk.get(sec, d.key)) return;
+          const nt = toggle(!!desk.get(sec, d.key), on => save(on));
+          t.replaceWith(nt); t = nt;
+        });
+        return row(label, wrap, note);
+      }
+      // Free text (a display name for Force Full Screen Display, say).
+      const inp = h('input.inp', { attrs: { spellcheck: 'false' }, onchange: e => save(e.target.value) });
+      inp.value = desk.get(sec, d.key) ?? '';
+      refresh.set(id, () => { if (document.activeElement !== inp) inp.value = desk.get(sec, d.key) ?? ''; });
+      return row(label, inp, note);
+    };
+    const secBoxes = new Map();
+    const drawSection = sec => {
+      for (const id of [...refresh.keys()]) if (id.startsWith(`${sec}.`)) refresh.delete(id);
+      fill(secBoxes.get(sec), h('h3.set-h', APP_SECTIONS[sec] || sec), desk.settingsOf(sec).map(d => appRow(sec, d)));
+    };
+    for (const sec of desk.sections) secBoxes.set(sec, h('div'));
+    for (const sec of desk.sections) drawSection(sec);
+    fill(appBox,
+      h('p.dlg-note', 'Settings of the Jellyfin Desktop app on this computer, which plays through mpv. Some take effect from the next video, and a few after restarting the app.'),
+      [...secBoxes.values()]);
+    // The app changes them too (its fullscreen key, say, or the passthrough switches that come
+    // with an S/PDIF or HDMI device): show what it has now. Stops once this page is gone.
+    let shown = false;
+    const gone = () => {
+      if (appBox.isConnected) { shown = true; return false; }
+      if (shown) { offValues(); offDesc(); }
+      return shown;
+    };
+    const offValues = desk.onChange(sec => {
+      if (gone()) return;
+      for (const [id, fn] of refresh) if (id.startsWith(`${sec}.`)) fn();
+    });
+    const offDesc = desk.onDescriptions(sec => {
+      if (gone() || !secBoxes.has(sec)) return;
+      // Redrawing takes the focus with it: keep it on the same setting.
+      const focused = document.activeElement?.closest?.('.set-row')?.querySelector('.set-l span')?.textContent;
+      drawSection(sec);
+      if (focused) [...secBoxes.get(sec).querySelectorAll('.set-row')].find(r => r.querySelector('.set-l span')?.textContent === focused)?.querySelector('select,button,input,textarea')?.focus();
+    });
+  }
+
   // ---- this client ----------------------------------------------------------------------------
   const c = caps();
   const yes = v => (v ? 'Yes' : 'No');
@@ -262,7 +347,8 @@ export async function settings(ctx) {
       localRow('Maximum resolution', select(RESOLUTIONS, us.local('maxVideoWidth', 0), v => { us.setLocal('maxVideoWidth', Number(v)); saved(); }), 'Transcodes are scaled down to this (this device)'),
       localRow('Limit direct play to that resolution', toggle(us.local('limitSupportedVideoResolution', false), on => { us.setLocal('limitSupportedVideoResolution', on); saved(); }),
         'Larger files are transcoded instead of played as they are (this device)'),
-      localRow('Audio channels', select(CHANNELS, us.local('allowedAudioChannels', 0), v => { us.setLocal('allowedAudioChannels', Number(v)); saved(); }), 'More than this and the server downmixes (this device)'),
+      // In the desktop app mpv plays with the app's own profile, so its Channels setting decides.
+      desk && mpvAvailable() ? null : localRow('Audio channels', select(CHANNELS, us.local('allowedAudioChannels', 0), v => { us.setLocal('allowedAudioChannels', Number(v)); saved(); }), 'More than this and the server downmixes (this device)'),
       localRow('Preferred video codec when transcoding', select([['Auto', ''], ['H.264', 'h264'], ...(c.hevc ? [['HEVC', 'hevc']] : []), ...(c.av1 ? [['AV1', 'av1']] : [])],
         us.local('preferredTranscodeVideoCodec', ''), v => { us.setLocal('preferredTranscodeVideoCodec', v); saved(); }), 'This device'),
       localRow('Preferred audio codec when transcoding', select([['Auto', ''], ['AAC', 'aac'], ['MP3', 'mp3'], ...(c.ac3 ? [['AC-3', 'ac3']] : []), ...(c.eac3 ? [['E-AC-3', 'eac3']] : []), ...(c.opus ? [['Opus', 'opus']] : []), ...(c.flac ? [['FLAC', 'flac']] : [])],
@@ -288,7 +374,9 @@ export async function settings(ctx) {
         h('p.dlg-note', 'For plain text subtitles (SRT, WebVTT) on this device. Styled and picture subtitles keep their own look.'),
         appearance]),
 
-    other ? null : deck('LCARS client', { color: 'salmon', num: 6 },
+    desk ? deck('Desktop app', { color: 'lilac', num: 6 }, appBox) : null,
+
+    other ? null : deck('LCARS client', { color: 'salmon', num: desk ? 7 : 6 },
       localRow('Audio cues', toggle(app.sound.on, () => app.sound.toggle()), 'Panel chirps when you press controls'),
       h('h3.set-h', 'Decoder capabilities'),
       h('div.kv',
