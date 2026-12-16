@@ -36,7 +36,7 @@ function visible(el) {
 function scope() {
   const dlgs = [...document.querySelectorAll('dialog[open]')];
   if (dlgs.length) return dlgs[dlgs.length - 1];
-  const menu = document.querySelector('.item-menu');
+  const menu = document.querySelector('.item-menu, .player .p-menu');
   if (menu) return menu;
   return document.querySelector('.player') || document.body;
 }

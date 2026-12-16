@@ -213,28 +213,40 @@ export function playVideo(app, item, opts = {}) {
     if (menuEl?.dataset.kind === 'options') menu('options', true);
   }
 
+  // Each row button has a key, so focus can find its replacement after a redraw.
+  const keyed = (key, b) => { if (b) b.dataset.key = key; return b; };
+  const byKey = key => (key ? btnsEl.querySelector(`[data-key="${CSS.escape(key)}"]`) : null);
+
   function drawButtons() {
     const subs = ms?.MediaStreams?.filter(s => s.Type === 'Subtitle') || [];
     const auds = ms?.MediaStreams?.filter(s => s.Type === 'Audio') || [];
     const vids = videoStreams();
-    fill(btnsEl, 
-      btn(eng.paused ? 'Play' : 'Pause', toggle, { color: 'orange' }),
-      btn(`−${skipBack}`, () => seekBy(-skipBack), { color: 'peach', title: `Back ${skipBack} seconds` }),
-      btn(`+${skipFwd}`, () => seekBy(skipFwd), { color: 'peach', title: `Forward ${skipFwd} seconds` }),
-      vids.length > 1 ? btn('Video', () => menu('video'), { color: 'sky', title: 'Video track' }) : null,
-      auds.length > 1 ? btn('Audio', () => menu('audio'), { color: 'sky' }) : null,
-      subs.length ? btn('Subtitles', () => menu('subs'), { color: 'sky' }) : null,
+    // The row is rebuilt on every play, pause and load: a TV remote's focus stays on the same
+    // button rather than dropping to the page (which costs a key press to get back).
+    const was = btnsEl.contains(document.activeElement) ? document.activeElement : null;
+    const wasKey = was?.closest('[data-key]')?.dataset.key;
+    fill(btnsEl,
+      keyed('play', btn(eng.paused ? 'Play' : 'Pause', toggle, { color: 'orange' })),
+      keyed('back', btn(`−${skipBack}`, () => seekBy(-skipBack), { color: 'peach', title: `Back ${skipBack} seconds` })),
+      keyed('fwd', btn(`+${skipFwd}`, () => seekBy(skipFwd), { color: 'peach', title: `Forward ${skipFwd} seconds` })),
+      vids.length > 1 ? keyed('video', btn('Video', () => menu('video'), { color: 'sky', title: 'Video track' })) : null,
+      auds.length > 1 ? keyed('audio', btn('Audio', () => menu('audio'), { color: 'sky' })) : null,
+      subs.length ? keyed('subs', btn('Subtitles', () => menu('subs'), { color: 'sky' })) : null,
       // Only users allowed to transcode get a choice (official playersettingsmenu.js).
-      btn('Options', () => menu('options'), { color: 'lilac', title: 'Quality, speed, aspect ratio, subtitle delay, info' }),
-      chapters().length > 1 ? btn([arrow('l'), h('span', 'Chapter')], prevChapter, { color: 'blue', title: 'Previous chapter (Page Up)' }) : null,
-      chapters().length > 1 ? btn([h('span', 'Chapter'), arrow('r')], nextChapter, { color: 'blue', title: 'Next chapter (Page Down)' }) : null,
-      list && listIndex > 0 ? btn('Previous', playPrev, { color: 'blue', title: list[listIndex - 1].Name }) : null,
-      nextEp ? btn('Next', playNext, { color: 'blue', title: nextEp.Name }) : null,
-      introIds.has(cur.Id) ? null : favBtn(),
+      keyed('options', btn('Options', () => menu('options'), { color: 'lilac', title: 'Quality, speed, aspect ratio, subtitle delay, info' })),
+      chapters().length > 1 ? keyed('chprev', btn([arrow('l'), h('span', 'Chapter')], prevChapter, { color: 'blue', title: 'Previous chapter (Page Up)' })) : null,
+      chapters().length > 1 ? keyed('chnext', btn([h('span', 'Chapter'), arrow('r')], nextChapter, { color: 'blue', title: 'Next chapter (Page Down)' })) : null,
+      list && listIndex > 0 ? keyed('prev', btn('Previous', playPrev, { color: 'blue', title: list[listIndex - 1].Name })) : null,
+      nextEp ? keyed('next', btn('Next', playNext, { color: 'blue', title: nextEp.Name })) : null,
+      introIds.has(cur.Id) ? null : keyed('fav', favBtn()),
       // The volume meter sits inside the lilac bar.
       h('span.grow', volBar),
-      btn(isFullscreen() ? 'Window' : 'Full screen', fullscreen, { color: 'salmon' }),
+      keyed('full', btn(isFullscreen() ? 'Window' : 'Full screen', fullscreen, { color: 'salmon' })),
       h('span.grow.r'));
+    if (!was || document.activeElement !== document.body) return;
+    // The volume bar is kept, and comes back; a button has a new copy (or is gone: Play then).
+    const to = was.isConnected ? was : byKey(wasKey) || byKey('play');
+    to?.focus({ preventScroll: true });
   }
 
   // ---- favourite ----------------------------------------------------------------------------
@@ -271,7 +283,15 @@ export function playVideo(app, item, opts = {}) {
 
   // ---- menus ------------------------------------------------------------------------------
 
-  function closeMenu() { menuEl?.remove(); menuEl = null; }
+  // The row button that opened the menu: focus goes back to it when the menu closes.
+  let menuOpener = null;
+  function closeMenu() {
+    if (!menuEl) return;
+    const had = menuEl.contains(document.activeElement);
+    menuEl.remove();
+    menuEl = null;
+    if (had) byKey(menuOpener)?.focus({ preventScroll: true });
+  }
 
   const textSubs = () => (ms?.MediaStreams || []).filter(x => x.Type === 'Subtitle' && x.DeliveryMethod === 'External' && x.DeliveryUrl && !['ass', 'ssa', 'pgssub', 'pgs'].includes((x.Codec || '').toLowerCase()));
   const canTranscode = () => app.me?.Policy?.EnableVideoPlaybackTranscoding !== false;
@@ -282,7 +302,13 @@ export function playVideo(app, item, opts = {}) {
    */
   function menu(kind, keep = false) {
     if (!keep && menuEl?.dataset.kind === kind) { closeMenu(); return; }
-    closeMenu();
+    // Opened from the row: remember the button (moving between menus inside one keeps it).
+    if (btnsEl.contains(document.activeElement)) menuOpener = document.activeElement.closest('[data-key]')?.dataset.key;
+    else if (!menuEl) menuOpener = null;
+    // Redrawn in place: the focus stays on the same row of the new copy.
+    const rowsOf = el => [...el.querySelectorAll('button')];
+    const at = keep && menuEl?.contains(document.activeElement) ? rowsOf(menuEl).indexOf(document.activeElement) : -1;
+    if (menuEl) { menuEl.remove(); menuEl = null; }
     let title, rows, color = 'c-sky';
     const back = ['‹ Options', false, () => { menu('options'); return 'stay'; }];
     if (kind === 'video') {
@@ -355,6 +381,9 @@ export function playVideo(app, item, opts = {}) {
         },
       }, h('span', r[0]), r[3] != null ? h('small', String(r[3])) : null))));
     root.querySelector('.p-ui').append(menuEl);
+    // The menu takes the focus, on the chosen row, so a TV remote starts inside it.
+    const rows = rowsOf(menuEl);
+    (rows[at] || (at < 0 && !keep ? rows.find(b => b.classList.contains('on')) || rows[0] : null))?.focus({ preventScroll: true });
   }
 
   // ---- loading ----------------------------------------------------------------------------
@@ -1030,8 +1059,18 @@ export function playVideo(app, item, opts = {}) {
     // A TV remote: up and down move between the controls (the TV has its own volume), and
     // left and right do too once a control has focus; OK on the picture plays or pauses.
     if (app.tv) {
-      const onCtl = !!e.target.closest?.('.p-ui button, .p-ui [tabindex], .p-menu button');
-      if (k === 'ArrowUp' || k === 'ArrowDown') { poke(); if (!onCtl) { (root.querySelector('.p-btns button') || root.querySelector('.p-ui button'))?.focus(); e.preventDefault(); e.stopPropagation(); } return; }
+      // Skip intro and the Up next card sit outside the control bar, but are controls too.
+      const onCtl = !!e.target.closest?.('.p-ui button, .p-ui [tabindex], .p-menu button, .skip-seg, .upnext button');
+      if (k === 'ArrowUp' || k === 'ArrowDown') {
+        poke();
+        if (!onCtl) {
+          // What's on offer first: Skip, or Up next's Start now; else the row's first button.
+          const offer = !skipEl.hidden ? skipEl : !upNextEl.hidden ? upNextEl.querySelector('button') : null;
+          (offer || root.querySelector('.p-btns button') || root.querySelector('.p-ui button'))?.focus();
+          e.preventDefault(); e.stopPropagation();
+        }
+        return;
+      }
       if ((k === 'ArrowLeft' || k === 'ArrowRight') && onCtl) { poke(); return; }
       if (k === 'Enter' && !onCtl && askEl.hidden && !(askSeg && !skipEl.hidden) && upNext !== 'shown') { toggle(); e.preventDefault(); e.stopPropagation(); poke(); return; }
     }
