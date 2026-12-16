@@ -99,7 +99,7 @@ export function webEngine(app, pb) {
     video.load();
   }
 
-  async function load({ url, hls: isHls, direct: d, startAt, ms: source, subs = [] }) {
+  async function load({ url, hls: isHls, direct: d, startAt, ms: source, subs = [], audioIndex }) {
     stop();
     const my = token;
     direct = !!d;
@@ -115,6 +115,7 @@ export function webEngine(app, pb) {
     if (!isHls || (caps().nativeHls && !window.MediaSource)) {
       video.src = url;
       seekOnLoad();
+      if (direct) video.addEventListener('loadedmetadata', () => { if (my === token) pickAudio(audioIndex); }, { once: true });
       return;
     }
     const H = await loadHls();
@@ -129,6 +130,24 @@ export function webEngine(app, pb) {
     });
     hls.loadSource(url);
     hls.attachMedia(video);
+  }
+
+  // Direct play sends the whole file, and the browser plays its first audio track: switch to the
+  // chosen one through audioTracks (official htmlVideoPlayer setCurrentAudioStreamIndex). The
+  // browser lists the file's own tracks in their order, not the server's external ones. Where
+  // that can't be done, fall back to a transcode, whose stream carries only the chosen track.
+  function pickAudio(index) {
+    const all = ms?.MediaStreams || [];
+    const want = all.find(x => x.Type === 'Audio' && x.Index === index);
+    if (!want) return;
+    const own = all.filter(x => x.Type === 'Audio' && !x.IsExternal).sort((a, b) => a.Index - b.Index);
+    const pos = own.indexOf(want);
+    const tracks = video.audioTracks;
+    if (pos < 0 || !tracks || tracks.length <= pos) {
+      if (pos !== 0) emit('error', { message: 'This browser can\'t switch the audio track', direct: true });
+      return;
+    }
+    for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === pos;
   }
 
   const trackEls = () => [...video.querySelectorAll('track')];

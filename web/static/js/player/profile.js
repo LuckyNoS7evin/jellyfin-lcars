@@ -21,6 +21,8 @@ export function caps() {
     eac3: either('audio/mp4; codecs="ec-3"'),
     vorbis: either('audio/webm; codecs="vorbis"'),
     nativeHls: can('application/vnd.apple.mpegurl'),
+    // Switching a direct-played file's audio track (engine-web.js pickAudio).
+    audioTracks: !!v.audioTracks,
   };
 }
 
@@ -84,6 +86,9 @@ export function deviceProfile({ maxBitrate, external = [], maxWidth = 0, limitWi
       { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
       ...(limitWidth && width.length ? [{ Type: 'Video', Conditions: width }] : []),
       // More channels than allowed: the server downmixes.
+      // Without audioTracks only the file's first audio track plays: the server transcodes for
+      // another one (official browserDeviceProfile.js).
+      ...(c.audioTracks ? [] : [{ Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] }]),
       ...(audioChannels > 0 ? [{ Type: 'VideoAudio', Conditions: [{ Condition: 'LessThanEqual', Property: 'AudioChannels', Value: String(audioChannels), IsRequired: false }] }] : []),
     ],
     SubtitleProfiles: [
