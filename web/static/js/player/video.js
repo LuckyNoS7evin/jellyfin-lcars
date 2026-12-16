@@ -382,8 +382,8 @@ export function playVideo(app, item, opts = {}) {
       }, h('span', r[0]), r[3] != null ? h('small', String(r[3])) : null))));
     root.querySelector('.p-ui').append(menuEl);
     // The menu takes the focus, on the chosen row, so a TV remote starts inside it.
-    const rows = rowsOf(menuEl);
-    (rows[at] || (at < 0 && !keep ? rows.find(b => b.classList.contains('on')) || rows[0] : null))?.focus({ preventScroll: true });
+    const btns = rowsOf(menuEl);
+    (btns[at] || (at < 0 && !keep ? btns.find(b => b.classList.contains('on')) || btns[0] : null))?.focus({ preventScroll: true });
   }
 
   // ---- loading ----------------------------------------------------------------------------
