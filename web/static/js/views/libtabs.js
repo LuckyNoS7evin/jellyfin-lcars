@@ -2,6 +2,7 @@
 // music), Upcoming and Networks (TV), and Genres (any library).
 import { h, fill } from '../h.js';
 import { Api } from '../api.js';
+import { groupBy } from '../fmt.js';
 import { deck, card, empty, errorBox, loading, whenVisible } from '../ui.js';
 
 const FIELDS = Api.FIELDS + ',MediaSourceCount';
@@ -92,7 +93,7 @@ export async function upcoming(ctx, view) {
     if (diff === -1) return 'Yesterday';
     return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   };
-  const groups = Map.groupBy(items, i => day(i.PremiereDate));
+  const groups = groupBy(items, i => day(i.PremiereDate));
   return [...groups].map(([label, list], i) => deck(label, { color: COLORS[i % COLORS.length] },
     h('div.shelf.wide', list.map(it => card(api, it, { shape: 'wide', episodeImages: ctx.app.us.episodeImages, missing: false })))));
 }

@@ -726,7 +726,7 @@ async function person(ctx, it) {
       const r = await api.items({ personIds: it.Id, recursive: true, includeItemTypes: PERSON_TYPES.map(t => t[0]).join(','),
         sortBy: 'ProductionYear,PremiereDate,SortName', sortOrder: 'Descending', excludeLocationTypes: 'Virtual', limit: 500 }, { signal });
       if (!r.Items.length) return empty('No records');
-      const byType = Map.groupBy(r.Items, i => i.Type);
+      const byType = f.groupBy(r.Items, i => i.Type);
       return PERSON_TYPES.filter(([t]) => byType.has(t)).map(([t, shape]) => [
         h('h3.set-h', `${GROUP_LABELS[t] || t} · ${byType.get(t).length}`),
         // Episodes (guest spots, often hundreds) scroll sideways instead of filling the page.
@@ -792,7 +792,7 @@ async function folder(ctx, it) {
     const r = await api.items({ parentId: it.Id, sortBy: it.Type === 'BoxSet' ? 'ProductionYear,SortName' : 'SortName', recursive: false }, { signal });
     if (!r.Items.length) return empty('No records');
     // Collections with mixed contents are grouped by type, as the official page does.
-    const byType = Map.groupBy(r.Items, i => i.Type);
+    const byType = f.groupBy(r.Items, i => i.Type);
     if (it.Type !== 'BoxSet' || byType.size < 2) return h('div.grid', r.Items.map(i => card(api, i)));
     return [...byType].map(([type, items]) => [h('h3.set-h', GROUP_LABELS[type] || type), h('div.grid', items.map(i => card(api, i)))]);
   });

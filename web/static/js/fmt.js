@@ -92,3 +92,14 @@ const YEAR_MS = 365.2425 * 86400000;
 export function stardate(d = new Date()) {
   return ((d.getTime() - STO_EPOCH) / YEAR_MS * 1000).toFixed(2);
 }
+
+/** Map.groupBy, which LG TVs' browsers don't have (it came in Chrome 117). */
+export function groupBy(items, key) {
+  const groups = new Map();
+  for (const it of items) {
+    const k = key(it);
+    if (groups.has(k)) groups.get(k).push(it);
+    else groups.set(k, [it]);
+  }
+  return groups;
+}
